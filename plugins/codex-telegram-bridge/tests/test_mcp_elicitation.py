@@ -729,6 +729,59 @@ class BotCommandMenuTests(unittest.TestCase):
 
 
 class ModelSelectionTests(unittest.TestCase):
+    def test_gpt_62_selection_reaches_turn_params_and_survives_reload(self):
+        bridge = load_bridge_module()
+        efforts = ["low", "medium", "high", "xhigh", "max", "ultra"]
+        catalog = {"models": [
+            {"slug": slug, "display_name": label, "visibility": "list",
+             "default_reasoning_level": "low",
+             "supported_reasoning_levels": [{"effort": effort} for effort in efforts]}
+            for slug, label in [("gpt-6.2-sol", "GPT-6.2 Sol"),
+                                ("gpt-6.2-astra", "GPT-6.2 Astra")]
+        ]}
+        completed = mock.Mock(returncode=0, stdout=json.dumps(catalog))
+        with tempfile.TemporaryDirectory() as tmpdir, mock.patch.object(
+            bridge, "CONFIG_FILE", Path(tmpdir) / "config.json"
+        ), mock.patch.object(bridge.subprocess, "run", return_value=completed), mock.patch.object(
+            bridge, "send_message"
+        ), mock.patch.object(bridge, "answer_callback_query"), mock.patch.object(
+            bridge, "edit_message_text"
+        ):
+            models = bridge.list_codex_models("codex")
+            self.assertEqual(len(models), 2)
+            for model in models:
+                slug = model["slug"]
+                self.assertEqual(model["efforts"], efforts)
+                self.assertEqual(model["default_effort"], "low")
+                self.assertIn(slug, bridge.model_menu_text({}, models))
+                buttons = bridge.model_keyboard([model])["inline_keyboard"]
+                self.assertEqual(buttons[0][0]["callback_data"], f"model:choose:{slug}")
+                for route in ("command", "callback"):
+                    for effort in efforts:
+                        with self.subTest(model=slug, route=route, effort=effort):
+                            config = {"codex_cmd": "codex", "model": "gpt-6-astra",
+                                      "effort": "high", "default_cwd": tmpdir}
+                            bridge.CONFIG_FILE.write_text(json.dumps(config))
+                            if route == "command":
+                                bridge.handle_model_command("token", "123", f"/model {slug} {effort}",
+                                                            None, config, {"allowFrom": ["123"]})
+                            else:
+                                bridge.handle_model_callback("token", {
+                                    "id": "cb", "data": f"model:effort:{slug}:{effort}",
+                                    "from": {"id": 123},
+                                    "message": {"message_id": 1, "chat": {"id": "123"}},
+                                }, config, {"allowFrom": ["123"]})
+                            saved = json.loads(bridge.CONFIG_FILE.read_text())
+                            self.assertEqual(saved, {**config, "model": slug, "effort": effort})
+                            client = object.__new__(bridge.CodexAppServerClient)
+                            client.config = saved
+                            params = client._turn_params("thread", "hello")
+                            self.assertEqual((params["model"], params["effort"]), (slug, effort))
+                before = bridge.CONFIG_FILE.read_bytes()
+                bridge.handle_model_command("token", "123", f"/model {slug} none", None,
+                                            config, {"allowFrom": ["123"]})
+                self.assertEqual(bridge.CONFIG_FILE.read_bytes(), before)
+
     def test_model_catalog_exposes_astra_and_high_effort(self):
         bridge = load_bridge_module()
         catalog = {

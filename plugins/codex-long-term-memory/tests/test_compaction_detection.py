@@ -43,6 +43,33 @@ STOP_SPEC.loader.exec_module(memory_stop)
 
 
 class CompactionDetectionTests(unittest.TestCase):
+    def test_gpt_62_memory_models_preserve_responses_request_contract(self) -> None:
+        for model in ("gpt-6.2-sol", "gpt-6.2-astra"):
+            with self.subTest(model=model), tempfile.TemporaryDirectory() as tmpdir:
+                response = mock.MagicMock()
+                response.__enter__.return_value.read.return_value = json.dumps({
+                    "output": [{"type": "message", "content": [
+                        {"type": "output_text", "text": "Memory summary"}
+                    ]}]
+                }).encode()
+                with mock.patch.object(common, "load_env_file", return_value={}), mock.patch.object(
+                    common, "MEMORY_HEALTH_FILE", Path(tmpdir) / "health.json"
+                ), mock.patch.object(common, "urlopen", return_value=response) as request:
+                    content = [{"type": "input_text", "text": "Conversation to summarize"}]
+                    result = common.call_openai_responses("Summarize", content, {
+                        **common.DEFAULT_CONFIG, "openai_api_key": "test-key",
+                        "openai_model": model, "openai_reasoning_effort": "high",
+                    })
+                self.assertEqual(result, "Memory summary")
+                request.assert_called_once()
+                sent = request.call_args.args[0]
+                self.assertEqual(sent.full_url, common.OPENAI_RESPONSES_URL)
+                self.assertEqual(json.loads(sent.data), {
+                    "model": model, "instructions": "Summarize", "store": False,
+                    "reasoning": {"effort": "high"},
+                    "input": [{"role": "user", "content": content}],
+                })
+
     def test_agents_memory_payload_has_explicit_timezone_snapshot(self) -> None:
         config = {
             **common.DEFAULT_CONFIG,

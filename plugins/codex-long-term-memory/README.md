@@ -131,6 +131,17 @@ Default config:
 
 When an OpenAI API key is configured, the plugin uses the Responses API with `gpt-5.6-luna` and `reasoning.effort = "high"` for model-backed summaries, file descriptions, and richer user-fact extraction by default. The repo-level setup wizard treats this key as required because memory quality is poor without model-backed summaries.
 
+Memory hooks also work when the main Codex conversation uses GPT-6.2 Sol or
+GPT-6.2 Astra. The memory model is configured independently of Telegram's
+`/model` selection. To explicitly use either for background memory requests,
+set `openai_model` to `gpt-6.2-sol` or `gpt-6.2-astra` in the memory config and
+use `openai_reasoning_effort: "high"` (neither model accepts `none`). This requires
+API access and is billed separately from Codex. Updates preserve the existing
+memory model; they do not automatically move background work to a different tier.
+
+Official model details: [GPT-6.2 Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol)
+and [GPT-6.2 Astra](https://developers.openai.com/api/docs/models/gpt-6.2-astra).
+
 File descriptions use bounded, format-aware samples rather than uploading complete documents. PDFs include at most five pages (the first three, a middle page, and the last page) at low visual detail. DOCX/ODT/text files use bounded beginning, middle, and ending text; PPTX files use at most five representative slides; XLSX files use a small worksheet/header/row sample. Unsupported formats, formats that cannot be safely sampled, and encrypted, malformed, or oversized files receive a local filename/type description without an API request. The pinned pure-Python PDF sampler is installed under `~/.codex/long-term-memory/python`, outside the system Python environment.
 
 Background maintenance parks after five consecutive exceptions or no-progress

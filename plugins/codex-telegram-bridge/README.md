@@ -220,11 +220,19 @@ from `codex debug models`, so the choices track the installed Codex CLI. You can
 also set both fields directly:
 
 ```text
-/model gpt-6-astra high
+/model gpt-6.2-sol high
+/model gpt-6.2-astra high
 ```
 
 The change is saved to `~/.codex/telegram-bridge/config.json` and applies to the
 next new Codex turn. It does not change an already-running turn.
+
+GPT-6.2 Sol and Astra are verified in the Codex 0.174.0 catalog. Both expose
+`low`, `medium`, `high`, `xhigh`, `max`, and `ultra` there; the bridge always uses
+the installed catalog's efforts instead of a fixed list. If the models are
+missing, run `/updatecodex`, wait for its result, then reopen `/model`.
+Updating these plugins alone does not update Codex or change your saved selection.
+Model access still depends on your Codex account.
 
 Recurring reminders use local calendar time. `monthly` advances by calendar
 month rather than by 30 days, and a reminder missed while the Mac was offline

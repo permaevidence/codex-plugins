@@ -445,6 +445,13 @@ EOF
 
 On the first bridge start, omit `model` and `effort` as shown above. The bridge inherits Codex's effective model and reasoning effort and saves that selection. Later `/model` choices are persisted and win on every restart.
 
+GPT-6.2 Sol and Astra are available through `/model` with a Codex catalog that
+includes them (verified with Codex 0.174.0). Use `/updatecodex` to update the
+installed CLI, then `/model gpt-6.2-sol high` or `/model gpt-6.2-astra high`.
+The two plugins retain your saved model choices during updates. Background
+memory requests have a separate `openai_model` setting; see the
+[memory configuration](plugins/codex-long-term-memory/README.md).
+
 You do **not** need to know your Telegram chat ID for basic DM use. Leave `owner_chat_id` blank, start the bridge, send the bot a DM, and approve the pairing code. The bridge will learn the active chat ID automatically.
 
 Set `owner_chat_id` later only if you want owner-only features such as email notifications or version-monitor notifications.
