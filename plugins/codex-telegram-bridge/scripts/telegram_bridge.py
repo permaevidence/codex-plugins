@@ -793,6 +793,17 @@ def list_generated_images(thread_id: str) -> list[str]:
     return [str(path.resolve()) for path in files]
 
 
+def telegram_thread_options(chat_id: str) -> dict[str, str]:
+    return {"developerInstructions": (
+        f"This thread serves Telegram chat {chat_id}. Use telegram-actions reply with "
+        f"chat_id={chat_id} for every answer you want the user to receive, including the final answer. "
+        "You can reply and continue working in the same turn. Decide when a message is useful. "
+        "Skip routine acknowledgements. Use edit_message to update an earlier message when appropriate. "
+        "Ordinary commentary and final transcript text stay in Codex. After sending your answer, finish with a brief local transcript note. "
+        "The bridge delivers newly generated images at completion, so do not attach those images a second time."
+    )}
+
+
 class CodexAppServerClient:
     def __init__(self, config: dict[str, Any], send_callback) -> None:
         self.config = config
@@ -948,16 +959,20 @@ class CodexAppServerClient:
         method = message.get("method")
         params = message.get("params", {})
 
-        if method == "item/agentMessage/delta":
+        if method == "item/completed":
+            item = params.get("item") or {}
             state = self._turns.get(params.get("turnId"))
-            if state is not None:
-                state["text"] += params.get("delta", "")
-        elif method == "item/completed":
-            item = params.get("item", {})
-            if item.get("type") == "agentMessage":
-                state = self._turns.get(params.get("turnId"))
-                if state is not None:
-                    state["text"] = item.get("text", state["text"])
+            if state is not None and (
+                (item.get("type") == "agentMessage" and item.get("text", "").strip())
+                or (
+                    item.get("type") == "mcpToolCall"
+                    and item.get("tool") in {"reply", "edit_message", "react"}
+                    and item.get("status") == "completed"
+                    and not (item.get("result") or {}).get("isError")
+                )
+            ):
+                # A tool-only reply can complete with an empty final transcript.
+                state["assistant_activity"] = True
         elif method == "turn/completed":
             turn = params.get("turn", {})
             turn_id = turn.get("id")
@@ -1028,7 +1043,7 @@ class CodexAppServerClient:
             if thread_id not in self._thread_to_chat:
                 try:
                     # Codex restores the conversation; the bridge does not use returned turns.
-                    self.request("thread/resume", {"threadId": thread_id, "excludeTurns": True})
+                    self.request("thread/resume", {"threadId": thread_id, "excludeTurns": True, **telegram_thread_options(chat_id)})
                 except RuntimeError as exc:
                     # A newly created thread may have no rollout yet if the bridge
                     # restarts before the first real turn starts. In that case Codex
@@ -1036,20 +1051,20 @@ class CodexAppServerClient:
                     if "no rollout found for thread id" not in str(exc):
                         raise
                     self._thread_to_chat.pop(thread_id, None)
-                    result = self.request("thread/start", {})
+                    result = self.request("thread/start", telegram_thread_options(chat_id))
                     thread_id = result["thread"]["id"]
                     chat_map[chat_id] = {"thread_id": thread_id, "created_at": time.time()}
             self._thread_to_chat[thread_id] = chat_id
             return thread_id
 
-        result = self.request("thread/start", {})
+        result = self.request("thread/start", telegram_thread_options(chat_id))
         thread_id = result["thread"]["id"]
         chat_map[chat_id] = {"thread_id": thread_id, "created_at": time.time()}
         self._thread_to_chat[thread_id] = chat_id
         return thread_id
 
     def new_thread(self, chat_id: str, chat_map: dict[str, Any]) -> str:
-        result = self.request("thread/start", {})
+        result = self.request("thread/start", telegram_thread_options(chat_id))
         thread_id = result["thread"]["id"]
         chat_map[chat_id] = {"thread_id": thread_id, "created_at": time.time()}
         self._thread_to_chat[thread_id] = chat_id
@@ -1073,7 +1088,7 @@ class CodexAppServerClient:
         self._turns[turn_id] = {
             "chat_id": chat_id,
             "thread_id": thread_id,
-            "text": "",
+            "assistant_activity": False,
             "started_at": time.time(),
             "status": turn.get("status", "inProgress"),
             "error": None,
@@ -1299,7 +1314,7 @@ class CodexAppServerClient:
                             chat_id = str(record.get("chat_id"))
                             thread_id = str(record.get("thread_id"))
                             if thread_id not in self._thread_to_chat:
-                                self.request("thread/resume", {"threadId": thread_id, "excludeTurns": True})
+                                self.request("thread/resume", {"threadId": thread_id, "excludeTurns": True, **telegram_thread_options(chat_id)})
                                 self._thread_to_chat[thread_id] = chat_id
                             attempts = int(record.get("attempts") or 0) + 1
                             self._update_recovery_record(
@@ -1460,7 +1475,6 @@ class CodexAppServerClient:
         chat_id = state["chat_id"]
         self._active_turn_by_chat.pop(chat_id, None)
 
-        text = state["text"].strip()
         current_images = list_generated_images(state["thread_id"])
         prior_images = state.get("generated_images_seen") or set()
         files = [path for path in current_images if path not in prior_images]
@@ -1473,11 +1487,12 @@ class CodexAppServerClient:
         runtime_state["updated_at"] = time.time()
         save_runtime_state(runtime_state)
         if status == "completed":
-            if text or files:
+            if state.get("assistant_activity") or files:
                 set_component_health("codex", "ok", detail="The most recent Codex turn completed successfully.")
                 if state.get("recovery_id"):
                     self._remove_recovery(str(state["recovery_id"]))
-                self.send_callback(chat_id, text, files)
+                if files:
+                    self.send_callback(chat_id, "", files)
             else:
                 set_component_health(
                     "codex",
@@ -3035,13 +3050,6 @@ def main() -> None:
 
                 active_turn = codex.steer_turn(chat_id, text)
                 if active_turn:
-                    send_message(
-                        str(token),
-                        chat_id,
-                        "Added your message to the active turn.",
-                        message.get("message_id"),
-                        access=access,
-                    )
                     PENDING_UPDATE_FILE.unlink(missing_ok=True)
                     continue
 

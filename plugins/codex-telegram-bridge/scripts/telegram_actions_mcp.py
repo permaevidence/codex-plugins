@@ -184,18 +184,12 @@ def handle_reply(arguments: dict[str, Any]) -> dict[str, Any]:
     token = require_token(config)
     chat_id = resolve_chat(arguments.get("chat_id"), default_chat_id)
     require_authorized_chat(access, chat_id)
-    entry = resolve_entry(chat_map, chat_id)
 
     reply_to_message_id = arguments.get("reply_to_message_id")
     if not isinstance(reply_to_message_id, int):
         alias_value = arguments.get("reply_to")
         if isinstance(alias_value, int):
             reply_to_message_id = alias_value
-    if reply_to_message_id is None:
-        candidate = entry.get("last_message_id") or runtime.get("last_inbound_message_id")
-        if isinstance(candidate, int):
-            reply_to_message_id = candidate
-
     format_value = str(arguments.get("format") or "text").strip().lower()
     parse_mode = "MarkdownV2" if format_value == "markdownv2" else None
     files = arguments.get("files") or []

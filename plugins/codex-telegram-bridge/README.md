@@ -59,7 +59,7 @@ Example `config.json`:
 
 If `model` and `effort` are absent on the first start, the bridge inherits Codex's effective defaults and saves them. A selection made later through `/model` is stored in `config.json` and takes precedence on all subsequent restarts.
 
-By default the bridge does not post the per-message `Sent to Codex...` acknowledgement before the actual reply arrives. Set `"send_queue_confirmation": true` if you want that extra queue-status message back.
+Follow-ups steer the active turn silently. By default the bridge does not post the per-message `Sent to Codex...` acknowledgement before the actual reply arrives. Set `"send_queue_confirmation": true` if you want that extra queue-status message back.
 
 Put secrets in `~/.codex/telegram-bridge/.env` rather than `config.json`:
 
@@ -250,9 +250,7 @@ python3 /absolute/path/to/repo/plugins/codex-telegram-bridge/scripts/access.py s
 ## Automatic Turn Recovery
 
 Every started Telegram turn is journaled in
-`~/.codex/telegram-bridge/turn_recovery_queue.json` until a final response is
-delivered. If Codex reaches a usage limit, completes without final assistant
-text, or the bridge/app-server process disappears mid-turn, the bridge keeps the
+`~/.codex/telegram-bridge/turn_recovery_queue.json` until the turn completes. If Codex reaches a usage limit, completes without observed assistant activity or a generated image, or the bridge/app-server process disappears mid-turn, the bridge keeps the
 original request and thread id on disk.
 
 The recovery worker reads Codex's account rate-limit window, waits until the
@@ -284,9 +282,9 @@ When a Codex turn generates new image files under `~/.codex/generated_images/<th
 
 Behavior:
 
-- text-only turn: sends the text reply as before
+- text replies: Codex sends messages with the Telegram reply tool during the turn, including its final answer
 - image-only turn: sends the generated image without the old `Turn completed with no final assistant text.` fallback
-- text plus images: sends the text reply and the generated images in the same Telegram response flow
+- text plus images: Codex sends its own text and the bridge delivers new images on completion
 
 The bridge only forwards images that were newly created during that specific turn, so older images from the same thread are not resent automatically.
 

@@ -29,7 +29,7 @@ Use this skill when the user wants to set up or troubleshoot the Codex Telegram 
 - `react`: add an emoji reaction to the latest inbound or outbound Telegram message
 - `download_attachment`: fetch an inbound Telegram file by `attachment_file_id` into the local bridge inbox
 
-Prefer these tools when the user would benefit from intermediate updates during a long task.
+In a bridge-managed Telegram thread, send user-visible answers through `reply`, including the final answer. Use the thread’s chat ID. You may send a useful message while work continues. The bridge keeps transcript text in Codex.
 
 ## Guardrails
 

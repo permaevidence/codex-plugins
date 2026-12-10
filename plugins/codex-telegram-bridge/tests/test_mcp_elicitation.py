@@ -478,6 +478,24 @@ class TurnRecoveryTests(unittest.TestCase):
             self.assertEqual(records[0]["state"], "pending")
             self.assertIn("resume automatically", sent[0][1])
 
+    def test_conversation_text_is_never_relayed_even_at_turn_end(self):
+        bridge = load_bridge_module()
+        client = object.__new__(bridge.CodexAppServerClient)
+        client._turns = {"turn": {"chat_id": "123", "thread_id": "thread"}}
+        client._active_turn_by_chat = {"123": "turn"}
+        client.send_callback = mock.Mock()
+        with mock.patch.object(bridge, "load_runtime_state", return_value={}), mock.patch.object(
+            bridge, "save_runtime_state"
+        ), mock.patch.object(bridge, "set_component_health"), mock.patch.object(
+            bridge, "list_generated_images", return_value=[]
+        ):
+            for phase in ("commentary", "final_answer"):
+                client._handle_message({"method": "item/completed", "params": {
+                    "turnId": "turn", "item": {"type": "agentMessage", "phase": phase, "text": "Local transcript"}
+                }})
+            client._finish_turn("turn", {"status": "completed"})
+        client.send_callback.assert_not_called()
+
     def test_successful_recovery_removes_durable_record(self):
         bridge = load_bridge_module()
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -491,7 +509,7 @@ class TurnRecoveryTests(unittest.TestCase):
                 "turn-2": {
                     "chat_id": "123",
                     "thread_id": "thread-1",
-                    "text": "Finished safely.",
+                    "assistant_activity": False,
                     "input_text": "Do the durable task",
                     "recovery_id": "recovery-1",
                     "generated_images_seen": set(),
@@ -504,10 +522,13 @@ class TurnRecoveryTests(unittest.TestCase):
             ), mock.patch.object(bridge, "load_runtime_state", return_value={}), mock.patch.object(
                 bridge, "save_runtime_state"
             ):
+                for item in ({"type": "mcpToolCall", "tool": "reply", "status": "completed"},
+                             {"type": "agentMessage", "text": ""}):
+                    client._handle_message({"method": "item/completed", "params": {"turnId": "turn-2", "item": item}})
                 client._finish_turn("turn-2", {"id": "turn-2", "status": "completed"})
 
             self.assertEqual(json.loads(recovery_file.read_text(encoding="utf-8")), [])
-            self.assertEqual(sent[0][1], "Finished safely.")
+            self.assertEqual(sent, [])
 
     def test_recovery_parks_after_maximum_attempts(self):
         bridge = load_bridge_module()
