@@ -748,7 +748,24 @@ class BotCommandMenuTests(unittest.TestCase):
             ["start", "help", "status", "health", "model", "resume", "retrymemory", "stop", "newsession", "update", "updatecodex"],
         )
         for item in bridge.BOT_COMMANDS:
-            self.assertIn(f"/{item['command']} - {item['description']}", help_text)
+            self.assertIn(f"/{item['command']} — {item['description']}", help_text)
+
+    def test_status_shows_activity_and_recovery(self):
+        bridge = load_bridge_module()
+        client = mock.Mock()
+        client.config = {"model": "chosen", "effort": "high"}
+        client._active_turn_by_chat = {"chat": "turn-id"}
+        client._turns = {"turn-id": {"started_at": 100}}
+        client.pending_recovery_count.return_value = 1
+        client.parked_recovery_count.return_value = 1
+        with mock.patch.object(bridge.time, "time", return_value=175), mock.patch.object(
+            bridge, "current_codex_version", return_value="codex-cli 1"
+        ), mock.patch.object(bridge, "compact_health_summary", return_value="Health · OK"):
+            status = bridge.CodexAppServerClient.status_text(client, "chat", {})
+            self.assertIn("🟡 Codex is working · 1m 15s", status)
+            self.assertIn("chosen / high", status)
+            self.assertIn("/resume", status)
+            self.assertNotIn("turn-id", status)
 
     def test_configure_bot_command_menu_sets_commands(self):
         bridge = load_bridge_module()
@@ -807,7 +824,7 @@ class ModelSelectionTests(unittest.TestCase):
                 slug = model["slug"]
                 self.assertEqual(model["efforts"], efforts)
                 self.assertEqual(model["default_effort"], "low")
-                self.assertIn(slug, bridge.model_menu_text({}, models))
+                self.assertIn("Choose a model below", bridge.model_menu_text({}))
                 buttons = bridge.model_keyboard([model])["inline_keyboard"]
                 self.assertEqual(buttons[0][0]["callback_data"], f"model:choose:{slug}")
                 for route in ("command", "callback"):
@@ -1295,7 +1312,7 @@ class HealthVisibilityTests(unittest.TestCase):
             self.assertIn("Calendar context: disabled", text)
             self.assertNotIn("old IMAP error", text)
             self.assertNotIn("old calendar error", text)
-            self.assertEqual(compact, "Health: OK")
+            self.assertEqual(compact, "Health · OK")
 
     def test_google_background_failures_alert_once_and_recovery_alerts_once(self):
         bridge = load_bridge_module()

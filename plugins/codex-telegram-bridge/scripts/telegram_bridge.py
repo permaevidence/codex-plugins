@@ -384,20 +384,14 @@ def save_model_selection(config: dict[str, Any], model: str, effort: str) -> Non
     config["effort"] = effort
 
 
-def model_menu_text(config: dict[str, Any], models: list[dict[str, Any]]) -> str:
-    lines = [f"Current model: {current_model_text(config)}", "", "Choose a model:"]
-    for model in models:
-        efforts = ", ".join(model.get("efforts") or []) or "default"
-        lines.append(f"- {model['display_name']} (`{model['slug']}`): {efforts}")
-    return "\n".join(lines)
+def model_menu_text(config: dict[str, Any]) -> str:
+    return f"🤖 Codex model\n\nSelected · {current_model_text(config)}\nChoose a model below."
 
 
 def effort_menu_text(model: dict[str, Any]) -> str:
-    efforts = ", ".join(model.get("efforts") or []) or "default"
-    return (
-        f"Choose thinking effort for {model['display_name']} (`{model['slug']}`).\n"
-        f"Available: {efforts}"
-    )
+    if model.get("efforts"):
+        return f"🤖 {model['display_name']}\n\nChoose the thinking effort."
+    return f"🤖 {model['display_name']}\n\nCodex listed no thinking efforts for this model. Use /model to choose another."
 
 
 def handle_model_command(
@@ -424,7 +418,7 @@ def handle_model_command(
         send_message(
             token,
             chat_id,
-            model_menu_text(config, models),
+            model_menu_text(config),
             reply_to_message_id,
             access=access,
             reply_markup=model_keyboard(models),
@@ -469,7 +463,7 @@ def handle_model_command(
     send_message(
         token,
         chat_id,
-        f"Updated Codex model for future turns:\n{current_model_text(config)}",
+        f"✅ Model for new turns\n{current_model_text(config)}",
         reply_to_message_id,
         access=access,
     )
@@ -530,7 +524,7 @@ def handle_model_callback(
             token,
             chat_id,
             message_id,
-            f"Updated Codex model for future turns:\n{current_model_text(config)}",
+            f"✅ Model for new turns\n{current_model_text(config)}",
         )
         return
 
@@ -1440,36 +1434,36 @@ class CodexAppServerClient:
         self.start_turn(chat_id, thread_id, text)
 
     def status_text(self, chat_id: str, chat_map: dict[str, Any]) -> str:
-        entry = chat_map.get(chat_id)
-        version = current_codex_version(str(self.config.get("codex_cmd") or "codex"))
-        last_seen = ""
-        if entry and entry.get("last_seen_at"):
-            try:
-                age = int(time.time() - float(entry["last_seen_at"]))
-                last_seen = f"\nLast inbound message: {age}s ago"
-            except Exception:
-                last_seen = ""
         turn_id = self._active_turn_by_chat.get(chat_id)
-        model_line = f"\nModel: {current_model_text(self.config)}"
-        health_line = f"\n{compact_health_summary()}"
-        if turn_id and turn_id in self._turns:
-            state = self._turns[turn_id]
-            elapsed = int(time.time() - state["started_at"])
-            suffix = f"\nCLI: {version}" if version else ""
-            return (
-                f"Active turn: {turn_id}\nThread: {state['thread_id']}\nRunning for: {elapsed}s"
-                f"{model_line}{last_seen}{health_line}{suffix}"
-            )
-        if entry and entry.get("thread_id"):
-            suffix = f"\nCLI: {version}" if version else ""
-            recovery = self.pending_recovery_count(chat_id)
+        state = self._turns.get(turn_id)
+        if state:
+            seconds = max(0, int(time.time() - state["started_at"]))
+            minutes, seconds = divmod(seconds, 60)
+            hours, minutes = divmod(minutes, 60)
+            if hours:
+                elapsed = f"{hours}h {minutes}m"
+            elif minutes:
+                elapsed = f"{minutes}m {seconds}s"
+            else:
+                elapsed = f"{seconds}s"
+            headline = f"🟡 Codex is working · {elapsed}"
+        elif (chat_map.get(chat_id) or {}).get("thread_id"):
+            headline = "🟢 Codex is idle"
+        else:
+            headline = "🟢 Ready for a new session"
+
+        lines = [headline, "", f"Selected model · {current_model_text(self.config)}"]
+        version = current_codex_version(str(self.config.get("codex_cmd") or "codex"))
+        if version:
+            lines.append(f"CLI · {version}")
+        lines.append(compact_health_summary())
+        recovery = self.pending_recovery_count(chat_id)
+        if recovery:
+            lines.extend(["", f"Saved interrupted tasks · {recovery}"])
             parked = self.parked_recovery_count(chat_id)
-            recovery_line = f"\nSaved interrupted tasks: {recovery}" if recovery else ""
             if parked:
-                recovery_line += f" ({parked} parked; use /resume after fixing the issue)"
-            return f"Idle.\nCurrent thread: {entry['thread_id']}{model_line}{last_seen}{recovery_line}{health_line}{suffix}"
-        suffix = f"\nCLI: {version}" if version else ""
-        return f"Idle.\nNo thread has been created for this chat yet.{model_line}{health_line}{suffix}"
+                lines.append(f"{parked} parked · Use /resume after fixing the issue.")
+        return "\n".join(lines)
 
     def _turn_params(self, thread_id: str, text: str) -> dict[str, Any]:
         params = {
@@ -2166,10 +2160,11 @@ def update_outcome_message(state: dict[str, Any]) -> str | None:
     commit = str(state.get("commit") or "")[:12]
     if status == "completed":
         return (
-            ("External integration checks are degraded; the runtime passed validation.\n" if state.get("integration_status") == "degraded" else "")
-            + f"Runtime update complete at commit {commit}. The bridge restarted; "
-            "any task interrupted by the restart resumes automatically.\n"
-            "Send /newsession before testing updated MCP tools or skills."
+            f"✅ Plugins updated · {commit}\n\n"
+            "The bridge is back online. Interrupted tasks resume automatically.\n"
+            "Use /newsession to load updated tools and skills."
+            + ("\n\n⚠️ External integration checks need attention. See /health."
+               if state.get("integration_status") == "degraded" else "")
         )
     if status == "failed":
         reason = str(state.get("error") or "unknown error")
@@ -2317,7 +2312,7 @@ def compact_health_summary() -> str:
         and calendar_health.get("status") == "error"
     ):
         problems.append("calendar feed unavailable")
-    return "Health: OK" if not problems else f"Health: ATTENTION — {'; '.join(problems)}. Use /health."
+    return "Health · OK" if not problems else "⚠️ " + "\n⚠️ ".join(problems) + "\nSee /health for details."
 
 
 def setup_repair_command() -> str:
@@ -2350,7 +2345,7 @@ def health_text(
     google_apps: dict[str, dict[str, Any]] | None = None,
     google_apps_error: str = "",
 ) -> str:
-    lines = ["System health", "", "✅ Bridge: running", "✅ Codex app-server: connected"]
+    lines = ["🩺 System health", "", "✅ Bridge: running", "✅ Codex app-server: connected"]
     bridge_config = load_json(CONFIG_FILE, {})
     memory_config = load_json(MEMORY_STATE_DIR / "config.json", {})
     codex_health = component_health("codex")
@@ -2688,11 +2683,17 @@ def start_health_alert_loop(token: str, config: dict[str, Any]) -> None:
 
 
 def help_text() -> str:
-    command_lines = "\n".join(f"/{item['command']} - {item['description']}" for item in BOT_COMMANDS)
-    return (
-        f"Available commands:\n{command_lines}\n\n"
-        "Text, voice, photos, and file metadata are forwarded to Codex."
-    )
+    groups = [
+        ("💬 Session", ("status", "model", "stop", "resume", "newsession")),
+        ("🛠 Maintenance", ("health", "retrymemory", "update", "updatecodex")),
+        ("ℹ️ Help", ("start", "help")),
+    ]
+    descriptions = {item["command"]: item["description"] for item in BOT_COMMANDS}
+    sections = ["Send Codex a message, voice note, photo, or file."]
+    for heading, commands in groups:
+        rows = [f"/{command} — {descriptions[command]}" for command in commands]
+        sections.append("\n".join([heading, *rows]))
+    return "\n\n".join(sections)
 
 
 def configure_bot_command_menu(token: str) -> bool:
@@ -3038,8 +3039,7 @@ def main() -> None:
                     send_message(
                         str(token),
                         chat_id,
-                        "Restarting the bridge and Codex app-server.\n"
-                        "Your next message will start a fresh Codex thread.",
+                        "♻️ Restarting Codex. Your next message starts a fresh session.",
                         message.get("message_id"),
                         access=access,
                     )
