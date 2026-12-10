@@ -5,7 +5,8 @@ This plugin ports the core idea of `Claude-Code-Long-Term-Memory` to Codex hooks
 ## What it does
 
 - Logs every submitted user prompt
-- Logs every final assistant reply
+- Logs final assistant replies in Codex sessions
+- In Telegram conversations, saves each user message, follow-up, delivered reply, and successful message edit as a separate history entry. The bridge records messages during the turn. Memory hooks use delivery receipts in the transcript to recover missed live events and skip duplicates.
 - Parses Codex-native rollout records to capture inbound Telegram files and files explicitly sent by channel reply tools
 - Injects recent cross-thread history at `SessionStart` for small/legacy hook-transport setups
 - Writes large memory overlays into a marked `AGENTS.md` block for modern Codex releases that spill large hook output

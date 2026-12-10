@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import calendar
+from concurrent.futures import ThreadPoolExecutor
 import mimetypes
 import os
 import queue
@@ -85,6 +86,27 @@ LONG_TERM_MEMORY_AGENTS_SCRIPT = (
     / "scripts"
     / "update_agents_injection.py"
 )
+
+MEMORY_RECORDER = LONG_TERM_MEMORY_AGENTS_SCRIPT.with_name("record_telegram_item.py")
+MEMORY_EVENTS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="telegram-memory")
+
+
+def queue_memory_item(thread_id, turn_id, item):
+    if not thread_id or not turn_id or not MEMORY_RECORDER.is_file():
+        return
+    event = {"thread_id": thread_id, "turn_id": turn_id, "item": item,
+             "timestamp": datetime.now(timezone.utc).isoformat()}
+    MEMORY_EVENTS.submit(write_memory_item, event)
+
+
+def write_memory_item(event):
+    try:
+        subprocess.run([sys.executable, str(MEMORY_RECORDER)], input=json.dumps(event), text=True,
+                       stdout=subprocess.DEVNULL, check=True, timeout=15)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"Live Telegram memory write failed ({type(exc).__name__}); Stop will reread the transcript.",
+              file=sys.stderr)
+
 
 BOT_COMMANDS = [
     {"command": "start", "description": "Show the welcome/help message"},
@@ -961,6 +983,14 @@ class CodexAppServerClient:
 
         if method == "item/completed":
             item = params.get("item") or {}
+            if item.get("type") == "userMessage" and any(
+                block.get("type") == "text" and str(block.get("text", "")).startswith('<channel source="telegram" ')
+                for block in item.get("content", []) if isinstance(block, dict)
+            ):
+                queue_memory_item(params.get("threadId"), params.get("turnId"), item)
+            elif (item.get("type") == "mcpToolCall" and item.get("server") == "telegram-actions"
+                    and item.get("tool") in {"reply", "edit_message"} and item.get("status") == "completed"):
+                queue_memory_item(params.get("threadId"), params.get("turnId"), item)
             state = self._turns.get(params.get("turnId"))
             if state is not None and (
                 (item.get("type") == "agentMessage" and item.get("text", "").strip())
@@ -1366,6 +1396,9 @@ class CodexAppServerClient:
                 "expectedTurnId": turn_id,
             },
         )
+        if text.startswith('<channel source="telegram" '):
+            queue_memory_item(state["thread_id"], turn_id,
+                              {"type": "userMessage", "content": [{"type": "text", "text": text}]})
         save_runtime_state(
             {
                 **load_runtime_state(),

@@ -9,12 +9,13 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
 import zipfile
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -220,6 +221,7 @@ def ensure_state_dir() -> None:
 def data_items() -> list[tuple[Path, str]]:
     return [
         (HISTORY_FILE, "file"),
+        (HISTORY_FILE.with_name("telegram-receipts.sqlite3"), "file"),
         (FACTS_FILE, "file"),
         (ARCHIVES_DIR, "dir"),
         (FILES_DIR, "dir"),
@@ -562,9 +564,13 @@ def append_history_entries(entries: list[dict[str, Any]], payload: dict[str, Any
         return
 
     with state_lock(HISTORY_LOCK_FILE):
-        with HISTORY_FILE.open("a", encoding="utf-8") as handle:
-            for entry in normalized:
-                handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        if any("telegram_event" in entry for entry in normalized):
+            normalized = append_telegram_batch_locked(normalized)
+        else:
+            append_rows_locked(normalized)
+
+    if not normalized:
+        return
 
     if config.get("enable_user_facts"):
         fallback_facts: list[str] = []
@@ -574,6 +580,55 @@ def append_history_entries(entries: list[dict[str, Any]], payload: dict[str, Any
         append_user_facts(fallback_facts, config)
 
     schedule_memory_maintenance(config)
+
+
+def append_rows_locked(entries: list[dict], *, durable: bool = False) -> None:
+    with HISTORY_FILE.open("a", encoding="utf-8") as handle:
+        for entry in entries:
+            handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        if durable:
+            handle.flush()
+            os.fsync(handle.fileno())
+
+
+def append_telegram_batch_locked(entries: list[dict]) -> list[dict]:
+    # The receipt index survives history compaction. A pending ID means the
+    # process stopped between reserving it and confirming the JSONL append.
+    with closing(sqlite3.connect(HISTORY_FILE.with_name("telegram-receipts.sqlite3"))) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS receipts (id TEXT PRIMARY KEY, saved INTEGER NOT NULL, thread TEXT, turn TEXT)")
+        db.execute("CREATE INDEX IF NOT EXISTS receipt_turn ON receipts(thread,turn)")
+        fresh = []
+        ids = set()
+        for entry in entries:
+            key = entry.get("telegram_event")
+            if key:
+                if key in ids:
+                    continue
+                ids.add(key)
+                status = db.execute("SELECT saved FROM receipts WHERE id = ?", (key,)).fetchone()
+                if status and (status[0] or telegram_receipt_in_history(key)):
+                    continue
+                db.execute("INSERT OR IGNORE INTO receipts VALUES (?, 0, ?, ?)",
+                           (key, entry.get("thread_id"), entry.get("turn_id")))
+            fresh.append(entry)
+        db.commit()
+        if fresh:
+            append_rows_locked(fresh, durable=True)
+        db.executemany("UPDATE receipts SET saved = 1 WHERE id = ? AND saved = 0", ((k,) for k in ids))
+        db.commit()
+        return fresh
+
+
+def telegram_receipt_in_history(key: str) -> bool:
+    for path in [HISTORY_FILE, *ARCHIVES_DIR.glob("*.jsonl")]:
+        try:
+            with path.open(encoding="utf-8") as handle:
+                for line in handle:
+                    if key in line and json.loads(line).get("telegram_event") == key:
+                        return True
+        except FileNotFoundError:
+            continue
+    return False
 
 
 def read_history() -> list[dict[str, Any]]:
@@ -860,6 +915,8 @@ def render_entry(entry: dict[str, Any], include_timestamps: bool, display_timezo
         if timestamp:
             prefix = f"[{format_timestamp(timestamp, display_timezone)}] "
 
+    if entry.get("telegram_action") == "edit_message":
+        content = f"[edited Telegram message {entry['telegram_message_ids'][0]}] {content}"
     return f"{prefix}{role.upper()}: {content}"
 
 

@@ -490,6 +490,27 @@ class TurnRecoveryTests(unittest.TestCase):
             self.assertEqual(records[0]["state"], "pending")
             self.assertIn("resume automatically", sent[0][1])
 
+    def test_memory_receives_completed_telegram_replies_and_admitted_steers(self):
+        bridge = load_bridge_module()
+        client = object.__new__(bridge.CodexAppServerClient)
+        client._turns = {"T": {"thread_id": "S"}}
+        client._active_turn_by_chat = {"17": "T"}
+        client.request = mock.Mock()
+        text = '<channel source="telegram" chat_id="17" message_id="3">follow-up'
+        item = {"type": "mcpToolCall", "server": "telegram-actions", "tool": "reply", "status": "completed"}
+        with mock.patch.object(bridge, "queue_memory_item") as record, mock.patch.object(
+            bridge, "load_runtime_state", return_value={}
+        ), mock.patch.object(bridge, "save_runtime_state"):
+            client._handle_message({"method": "item/completed", "params": {"threadId": "S", "turnId": "T", "item": item}})
+            record.assert_called_once_with("S", "T", item)
+            client.steer_turn("17", text)
+            self.assertEqual(record.call_args.args, ("S", "T", {"type": "userMessage",
+                             "content": [{"type": "text", "text": text}]}))
+            client.request.side_effect = RuntimeError("rejected")
+            with self.assertRaises(RuntimeError):
+                client.steer_turn("17", text)
+            self.assertEqual(record.call_count, 2)
+
     def test_conversation_text_is_never_relayed_even_at_turn_end(self):
         bridge = load_bridge_module()
         client = object.__new__(bridge.CodexAppServerClient)

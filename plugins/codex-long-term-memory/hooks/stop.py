@@ -14,6 +14,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from lib.telegram_history import turn_entries
 from lib.common import (
     FILES_DIR,
     append_history_entries,
@@ -64,10 +65,11 @@ def main() -> None:
     assistant_text = extract_assistant_text(payload)
     transcript_path = first_present(payload, "transcript_path", "transcriptPath")
 
+    telegram = turn_entries(payload)
     file_entries: list[dict[str, Any]] = []
     if config.get("enable_attachment_capture", True) and isinstance(transcript_path, str) and os.path.exists(transcript_path):
         turn_start = find_last_turn_start(transcript_path)
-        channel_reply = extract_channel_reply_text(transcript_path, turn_start)
+        channel_reply = "" if telegram else extract_channel_reply_text(transcript_path, turn_start)
         if channel_reply:
             assistant_text = channel_reply
         if not assistant_text:
@@ -78,7 +80,8 @@ def main() -> None:
     for entry in file_entries:
         if entry.get("from") == "user":
             entries.append(entry)
-    if assistant_text:
+    entries.extend(telegram)
+    if assistant_text and not any(entry["role"] == "user" for entry in telegram):
         entries.append(
             {
                 "role": "assistant",
