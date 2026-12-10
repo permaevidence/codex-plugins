@@ -650,22 +650,7 @@ def doctor(
         checks.append(("codex version", bool(version), version or "unknown"))
 
     checks.append(("runtime marketplace file", (REPO_ROOT / ".agents/plugins/marketplace.json").exists(), str(REPO_ROOT)))
-    plugin_list = run_text([codex, "plugin", "list"]) if codex else ""
-    checks.append(
-        (
-            "long-term-memory plugin installed",
-            "codex-long-term-memory@permaevidence-local" in plugin_list and "not installed" not in plugin_line(plugin_list, "codex-long-term-memory"),
-            plugin_line(plugin_list, "codex-long-term-memory") or "not visible",
-        )
-    )
-
-    checks.append(
-        (
-            "telegram bridge plugin installed",
-            "codex-telegram-bridge@permaevidence-local" in plugin_list and "not installed" not in plugin_line(plugin_list, "codex-telegram-bridge"),
-            plugin_line(plugin_list, "codex-telegram-bridge") or "not visible",
-        )
-    )
+    checks.extend(local_plugin_checks(codex))
 
     mcp_list = run_text([codex, "mcp", "list"]) if codex else ""
     checks.append(("telegram-actions MCP visible", "telegram-actions" in mcp_list, "found" if "telegram-actions" in mcp_list else "not visible"))
@@ -675,6 +660,7 @@ def doctor(
     config = load_json(CONFIG_FILE)
     google_apps_enabled = bool(config.get("enable_google_apps")) if isinstance(config, dict) else False
     if google_apps_enabled:
+        plugin_list = run_text([codex, "plugin", "list"]) if codex else ""
         gmail_line = plugin_line(plugin_list, "gmail")
         calendar_line = plugin_line(plugin_list, "google-calendar")
         checks.append(
@@ -950,6 +936,33 @@ def doctor(
     else:
         print("Doctor checks passed.")
     return 0
+
+
+def local_plugin_checks(codex: str | None) -> list[tuple[str, bool, str]]:
+    # An unfiltered listing also waits for remote marketplaces.
+    command = [codex, "plugin", "list", "--marketplace", "permaevidence-local", "--json"]
+    installed = []
+    error = "Codex CLI unavailable"
+    if codex:
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, timeout=20, check=True)
+            installed = json.loads(result.stdout)["installed"]
+            if not isinstance(installed, list):
+                raise ValueError("invalid installed list")
+            error = "absent from local marketplace inventory"
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+            installed = []
+            error = f"local marketplace query failed: {exc}"
+
+    checks = []
+    for name, label in (("codex-long-term-memory", "long-term-memory plugin installed"),
+                        ("codex-telegram-bridge", "telegram bridge plugin installed")):
+        plugin_id = f"{name}@permaevidence-local"
+        row = next((p for p in installed if isinstance(p, dict) and p.get("pluginId") == plugin_id), None)
+        ok = bool(row and row.get("installed") is True and row.get("enabled") is True)
+        detail = f"{plugin_id} {row.get('version')} (enabled={row.get('enabled')})" if row else error
+        checks.append((label, ok, detail))
+    return checks
 
 
 def plugin_line(plugin_list: str, name: str) -> str:

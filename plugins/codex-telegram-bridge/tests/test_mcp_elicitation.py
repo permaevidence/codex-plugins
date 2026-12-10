@@ -295,6 +295,18 @@ class GoogleAppOnboardingTests(unittest.TestCase):
 
 
 class BridgeDoctorTests(unittest.TestCase):
+    def test_local_inventory_is_scoped_and_requires_enabled_install(self):
+        operator = load_operator_module()
+        rows = [{"pluginId": "codex-long-term-memory@permaevidence-local", "installed": True, "enabled": True},
+                {"pluginId": "codex-telegram-bridge@permaevidence-local", "installed": True, "enabled": False},
+                {"pluginId": "codex-telegram-bridge@elsewhere", "installed": True, "enabled": True}]
+        with mock.patch.object(operator.subprocess, "run") as run:
+            run.return_value.stdout = json.dumps({"installed": rows})
+            self.assertEqual([ok for _, ok, _ in operator.local_plugin_checks("codex")], [True, False])
+            self.assertEqual(run.call_args.args[0], ["codex", "plugin", "list", "--marketplace", "permaevidence-local", "--json"])
+            run.return_value.stdout = "{}"
+            self.assertFalse(any(ok for _, ok, _ in operator.local_plugin_checks("codex")))
+
     def test_live_child_accepts_resolved_runtime_path(self):
         operator = load_operator_module()
         command = f"/usr/bin/python3 {operator.SCRIPT_DIR / 'telegram_bridge.py'}"
