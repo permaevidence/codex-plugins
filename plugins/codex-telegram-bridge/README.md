@@ -222,10 +222,14 @@ also set both fields directly:
 ```text
 /model gpt-6.2-sol high
 /model gpt-6.2-astra high
+/model gpt-6.3-astra persistent
 ```
 
 The change is saved to `~/.codex/telegram-bridge/config.json` and applies to the
 next new Codex turn. It does not change an already-running turn.
+
+Codex 0.177.1 lists GPT-6.3 Astra with medium as its default effort and
+adds persistent for long-running tasks.
 
 GPT-6.2 Sol and Astra are verified in the Codex 0.174.0 catalog. Both expose
 `low`, `medium`, `high`, `xhigh`, `max`, and `ultra` there; the bridge always uses

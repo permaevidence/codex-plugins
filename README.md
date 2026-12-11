@@ -445,6 +445,8 @@ EOF
 
 On the first bridge start, omit `model` and `effort` as shown above. The bridge inherits Codex's effective model and reasoning effort and saves that selection. Later `/model` choices are persisted and win on every restart.
 
+Codex 0.177.1 supports `/model gpt-6.3-astra high` and
+`/model gpt-6.3-astra persistent` for long-running tasks.
 GPT-6.2 Sol and Astra are available through `/model` with a Codex catalog that
 includes them (verified with Codex 0.174.0). Use `/updatecodex` to update the
 installed CLI, then `/model gpt-6.2-sol high` or `/model gpt-6.2-astra high`.

@@ -390,7 +390,10 @@ def model_menu_text(config: dict[str, Any]) -> str:
 
 def effort_menu_text(model: dict[str, Any]) -> str:
     if model.get("efforts"):
-        return f"🤖 {model['display_name']}\n\nChoose the thinking effort."
+        text = f"🤖 {model['display_name']}\n\nChoose the thinking effort."
+        if "persistent" in model["efforts"]:
+            text += "\nPersistent keeps working on long-running tasks."
+        return text
     return f"🤖 {model['display_name']}\n\nCodex listed no thinking efforts for this model. Use /model to choose another."
 
 

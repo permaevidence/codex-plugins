@@ -800,15 +800,18 @@ class BotCommandMenuTests(unittest.TestCase):
 
 
 class ModelSelectionTests(unittest.TestCase):
-    def test_gpt_62_selection_reaches_turn_params_and_survives_reload(self):
+    def test_catalog_model_selection_reaches_turn_params_and_survives_reload(self):
         bridge = load_bridge_module()
         efforts = ["low", "medium", "high", "xhigh", "max", "ultra"]
         catalog = {"models": [
             {"slug": slug, "display_name": label, "visibility": "list",
-             "default_reasoning_level": "low",
-             "supported_reasoning_levels": [{"effort": effort} for effort in efforts]}
-            for slug, label in [("gpt-6.2-sol", "GPT-6.2 Sol"),
-                                ("gpt-6.2-astra", "GPT-6.2 Astra")]
+             "default_reasoning_level": default,
+             "supported_reasoning_levels": [{"effort": effort} for effort in levels]}
+            for slug, label, default, levels in [
+                ("gpt-6.2-sol", "GPT-6.2 Sol", "low", efforts),
+                ("gpt-6.2-astra", "GPT-6.2 Astra", "low", efforts),
+                ("gpt-6.3-astra", "GPT-6.3-Astra", "medium", efforts + ["persistent"]),
+            ]
         ]}
         completed = mock.Mock(returncode=0, stdout=json.dumps(catalog))
         with tempfile.TemporaryDirectory() as tmpdir, mock.patch.object(
@@ -819,16 +822,22 @@ class ModelSelectionTests(unittest.TestCase):
             bridge, "edit_message_text"
         ):
             models = bridge.list_codex_models("codex")
-            self.assertEqual(len(models), 2)
+            self.assertEqual(len(models), 3)
             for model in models:
                 slug = model["slug"]
-                self.assertEqual(model["efforts"], efforts)
-                self.assertEqual(model["default_effort"], "low")
+                is_astra_63 = slug == "gpt-6.3-astra"
+                levels = efforts + ["persistent"] if is_astra_63 else efforts
+                self.assertEqual(model["efforts"], levels)
+                self.assertEqual(model["default_effort"], "medium" if is_astra_63 else "low")
+                self.assertEqual("Persistent" in bridge.effort_menu_text(model), is_astra_63)
+                buttons = bridge.effort_keyboard(model)["inline_keyboard"]
+                self.assertEqual([b["callback_data"] for row in buttons for b in row],
+                                 [f"model:effort:{slug}:{effort}" for effort in levels])
                 self.assertIn("Choose a model below", bridge.model_menu_text({}))
                 buttons = bridge.model_keyboard([model])["inline_keyboard"]
                 self.assertEqual(buttons[0][0]["callback_data"], f"model:choose:{slug}")
                 for route in ("command", "callback"):
-                    for effort in efforts:
+                    for effort in levels:
                         with self.subTest(model=slug, route=route, effort=effort):
                             config = {"codex_cmd": "codex", "model": "gpt-6-astra",
                                       "effort": "high", "default_cwd": tmpdir}
