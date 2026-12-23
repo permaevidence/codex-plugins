@@ -74,14 +74,16 @@ Preserve concrete retrieval anchors exactly when they matter: people, places, or
 Write compact, information-dense memory notes. Prefer precise bullets or tight paragraphs over narrative filler. Omit greetings, acknowledgements, and repetition unless they change the meaning. If the user expresses a preference, correction, concern, constraint, or unresolved intention, preserve it.
 
 Output only the requested summary."""
-ARCHIVE_SUMMARY_CORE_TASK = """This summary will replace more detailed source material in active memory. Maximize useful memory per token.
+ARCHIVE_SUMMARY_LENGTH = "~1000 tokens, approximately 800 words"
+ARCHIVE_SUMMARY_MINIMUM = "The summary must be substantive and at least 600 words."
+ARCHIVE_SUMMARY_CORE_TASK = f"""{ARCHIVE_SUMMARY_MINIMUM} This summary will replace more detailed source material in active memory. Maximize useful memory per token.
 
 Preserve the event sequence and causal flow: what the user asked or reported, what the assistant did or concluded, what changed, what was decided, what was verified, and what remained open.
 
 Retain important artifacts and references exactly enough to recover them later: names, dates, paths, documents, photos, links, projects, providers, identifiers, commands, errors, versions, decisions, preferences, constraints, and plans.
 
 Do not summarize the context block. Use context only to resolve references in the source material. Do not invent missing details."""
-ARCHIVE_META_TASK = """Create a dense meta-summary from the summary entries below. The source material is already compressed, so preserve the durable memory that would be most costly to lose.
+ARCHIVE_META_TASK = f"""Create a dense meta-summary from the summary entries below ({ARCHIVE_SUMMARY_LENGTH}). {ARCHIVE_SUMMARY_MINIMUM} The source material is already compressed, so preserve the durable memory that would be most costly to lose.
 
 Keep chronology of major developments clear from earliest to latest. Merge exact duplicates once, but preserve changes over time, reversals, abandoned approaches, final decisions, recurring preferences, important constraints, unresolved threads, and concrete retrieval anchors.
 
@@ -185,7 +187,6 @@ DEFAULT_CONFIG = {
     "openai_reasoning_effort": "high",
     "openai_timeout_seconds": 240,
     "minimum_model_summary_words": 100,
-    "summary_max_chars": 10000,
     "pending_retry_enabled": True,
     "pending_retry_base_seconds": 30,
     "pending_retry_max_seconds": 480,
@@ -1317,11 +1318,9 @@ def validate_generated_summary(
     if not stripped:
         return None
 
-    max_chars = int(config.get("summary_max_chars", DEFAULT_CONFIG["summary_max_chars"]))
-    clipped = stripped[:max_chars].rstrip()
     source_text = format_entries_for_model(source_entries, max_chars=MODEL_INPUT_MAX_CHARS)
     source_words = len(re.findall(r"\S+", source_text))
-    summary_words = len(re.findall(r"\S+", clipped))
+    summary_words = len(re.findall(r"\S+", stripped))
 
     if source_words >= 80:
         configured_minimum = int(
@@ -1331,7 +1330,9 @@ def validate_generated_summary(
         if summary_words < required_words:
             return None
 
-    return clipped
+    # The prompts ask for a length. The text itself is never cut: a cut summary
+    # loses its end, which is usually the most recent and still open part.
+    return stripped
 
 
 def summarize_entries_deterministic(entries: list[dict[str, Any]], label: str = "temporary") -> str:
@@ -1577,12 +1578,14 @@ def generate_model_summary(
 
     if label == "temporary":
         task = (
-            "Summarize ONLY the raw conversation segment below in substantial detail.\n\n"
+            "Summarize ONLY the raw conversation segment below "
+            f"(make it a detailed summary: {ARCHIVE_SUMMARY_LENGTH}).\n\n"
             f"{ARCHIVE_SUMMARY_CORE_TASK}"
         )
     elif label == "consolidated":
         task = (
-            "Create one consolidated summary of the larger historical conversation span below. "
+            "Create one consolidated summary of the larger historical conversation span below "
+            f"({ARCHIVE_SUMMARY_LENGTH}). "
             "It may combine multiple earlier chunks, so merge exact duplicates, but do not "
             "generalize away concrete details.\n\n"
             f"{ARCHIVE_SUMMARY_CORE_TASK}"

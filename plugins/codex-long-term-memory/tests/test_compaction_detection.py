@@ -1051,6 +1051,55 @@ class CompactionDetectionTests(unittest.TestCase):
 
         self.assertIsNone(summary)
 
+    def test_every_model_summary_request_asks_for_a_length(self) -> None:
+        requests: dict[str, str] = {}
+
+        def fake_call(instructions: str, content: list[dict[str, object]], config: dict[str, object]) -> str:
+            requests[label] = "\n\n".join(str(block.get("text", "")) for block in content)
+            return "summary"
+
+        original_call = common.call_openai_responses
+        try:
+            common.call_openai_responses = fake_call  # type: ignore[assignment]
+            for label in ("temporary", "consolidated", "meta"):
+                common.generate_model_summary([{"role": "user", "content": "Plan the trip."}], label, "", {})
+        finally:
+            common.call_openai_responses = original_call
+
+        self.assertEqual(set(requests), {"temporary", "consolidated", "meta"})
+        for label, text in requests.items():
+            with self.subTest(label=label):
+                self.assertEqual(text.count("approximately 800 words"), 1)
+                self.assertEqual(text.count("at least 600 words"), 1)
+                self.assertNotIn("{ARCHIVE_", text)
+
+    def test_long_model_summary_is_kept_to_its_last_word(self) -> None:
+        long_summary = "Decision recorded in detail. " * 900 + "Still open: call the notary."
+        self.assertGreater(len(long_summary), 20000)
+
+        def fake_call(instructions: str, content: list[dict[str, object]], config: dict[str, object]) -> str:
+            return f"\n{long_summary}\n"
+
+        config = {
+            "enable_model_summaries": True,
+            "openai_api_key": "test-key",
+            "minimum_model_summary_words": 100,
+            "summary_max_chars": 10000,  # still present in configurations written by older versions
+        }
+        source = [{"role": "user", "content": "Important project detail. " * 200}]
+        original_call = common.call_openai_responses
+        try:
+            common.call_openai_responses = fake_call  # type: ignore[assignment]
+            temporary, _ = common.summarize_entries(source, "temporary", config)
+            consolidated, _ = common.summarize_summary_entries(source, "consolidated", config)
+            meta, _ = common.summarize_summary_entries(source, "meta", config)
+        finally:
+            common.call_openai_responses = original_call
+
+        self.assertEqual(temporary, long_summary)
+        self.assertEqual(consolidated, long_summary)
+        self.assertEqual(meta, long_summary)
+
     def test_deterministic_summary_still_used_when_model_summaries_disabled(self) -> None:
         summary, pending_id = common.summarize_entries(
             [{"role": "user", "content": "Use deterministic summaries when models are disabled."}],
